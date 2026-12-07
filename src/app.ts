@@ -1,5 +1,8 @@
 import { createBalance } from "./balance.ts";
 import { createCve } from "./cve.ts";
+import { createDefi } from "./defi.ts";
+import { createFx } from "./fx.ts";
+import { createHolders } from "./holders.ts";
 import { HttpError, type Ctx, type Reply } from "./core.ts";
 import { createGas } from "./gas.ts";
 import { createSupply } from "./supply.ts";
@@ -18,6 +21,9 @@ export function createApp(ctx: Ctx = defaultCtx()) {
   const supply = createSupply(ctx);
   const tx = createTx(ctx);
   const cve = createCve(ctx);
+  const fx = createFx(ctx);
+  const defi = createDefi(ctx);
+  const holders = createHolders(ctx);
   const p = (q: URLSearchParams, k: string): string => q.get(k) ?? "";
 
   const routes: Record<string, (q: URLSearchParams) => Promise<Record<string, unknown>>> = {
@@ -26,6 +32,10 @@ export function createApp(ctx: Ctx = defaultCtx()) {
     "/supply": (q) => supply(p(q, "token")),
     "/tx": (q) => tx(p(q, "tx_hash"), p(q, "chain")),
     "/cve": (q) => cve(p(q, "cve_id")),
+    "/fx": (q) => fx(p(q, "currency") || p(q, "pair")),
+    "/tvl": (q) => defi.tvl(p(q, "protocol")),
+    "/yield": (q) => defi.yieldRate(p(q, "project"), p(q, "symbol"), p(q, "chain")),
+    "/holders": (q) => holders(p(q, "token"), p(q, "chain")),
   };
 
   return async function handle(path: string, query: URLSearchParams): Promise<Reply> {

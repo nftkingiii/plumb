@@ -3,7 +3,7 @@ kind: miner
 id: 7310060
 slug: plumb
 protocol: generic
-name: Plumb On-Chain and CVE Truth
+name: Plumb On-Chain, DeFi, FX and CVE Truth
 description: >
   Exact answers read straight from public sources, refused when they cannot be confirmed. Gas price in gwei,
   wallet and ERC-20 balances (ENS names too), token total supply and transaction status are each read from at
@@ -11,7 +11,9 @@ description: >
   fewer than two answer, or if the chain data is older than three minutes. CVE scores are the NVD primary CVSS
   base score cross-checked against the CVE.org record. Covers Ethereum, Base, Arbitrum, Optimism, Polygon, BNB
   Chain, Avalanche, Gnosis, Linea, Scroll, zkSync Era, Celo, Mantle, Sepolia and Base Sepolia, plus Solana token
-  supply. Unknown chains and tokens return an error, never a guess. No API keys.
+  supply. USD/SEK is the median of three live FX feeds that must agree within 0.5%. Protocol and chain TVL and
+  lending or staking yields come from DefiLlama. ERC-20 holder counts on Ethereum come from Blockscout, with
+  Ethplorer's count beside them. Unknown chains, tokens and protocols return an error, never a guess. No API keys.
 base_url: https://plumb.up.railway.app
 
 rate_limit_per_sec: 2
@@ -128,6 +130,82 @@ endpoints:
             intents: ["*"]
             description: "CVE identifier, for example CVE-2024-3094."
 
+  - path: /fx
+    external_path: /fx
+    method: GET
+    description: >
+      FX_NOW_SEK. Answers "what is the current USD/SEK mid-market rate" with the live rate in Swedish kronor per US
+      dollar: the median of three independent live feeds (Coinbase, open.er-api.com, fawazahmed0 currency-api),
+      refused unless at least two answer and they agree within 0.5%. The inverse (USD per SEK) is given beside it.
+    intents: [FX_NOW_SEK]
+    params:
+      query:
+        required:
+          - name: currency
+            type: string
+            intents: ["*"]
+            description: "The currency quoted against the US dollar: SEK, USD/SEK or SEK/USD."
+
+  - path: /tvl
+    external_path: /tvl
+    method: GET
+    description: >
+      TVL_LOOKUP_GENERAL. Answers "what is the total value locked in Aave" or "TVL of Base" with DefiLlama's current TVL
+      in US dollars and its split by chain. A protocol version (Aave V3), a protocol family (Aave, summing its
+      versions) or a whole chain is matched by its exact DefiLlama name; an ambiguous or unknown name is refused.
+    intents: [TVL_LOOKUP_GENERAL]
+    params:
+      query:
+        required:
+          - name: protocol
+            type: string
+            intents: ["*"]
+            description: "Protocol, protocol version or chain name as asked, for example Aave, aave-v3, Lido, Uniswap V3 or Base."
+
+  - path: /yield
+    external_path: /yield
+    method: GET
+    description: >
+      CRYPTO_YIELD_RATE_GENERAL. Answers "what is the USDC supply APY on Aave v3 on Ethereum" with the annual
+      percentage yield of the project's main (deepest, unlabelled) market for that asset on that chain, from DefiLlama's
+      yields data, split into base and reward APY. A family name such as Aave covers its versions; the deepest pool wins.
+    intents: [CRYPTO_YIELD_RATE_GENERAL]
+    params:
+      query:
+        required:
+          - name: project
+            type: string
+            intents: ["*"]
+            description: "DeFi project, for example aave-v3, Aave, compound-v3, lido or morpho."
+          - name: symbol
+            type: string
+            intents: ["*"]
+            description: "Asset symbol, for example USDC, WETH or STETH."
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain, for example ethereum, base, arbitrum, optimism, polygon."
+
+  - path: /holders
+    external_path: /holders
+    method: GET
+    description: >
+      TOKEN_HOLDER_COUNT_GENERAL. Answers "how many addresses hold USDC on Ethereum" with Blockscout's count of distinct
+      holder addresses for the ERC-20 contract, and Ethplorer's count beside it as a cross-check (indexers count dust
+      and contracts differently). Ethereum only; other chains are refused rather than answered from one source.
+    intents: [TOKEN_HOLDER_COUNT_GENERAL]
+    params:
+      query:
+        required:
+          - name: token
+            type: string
+            intents: ["*"]
+            description: "Token contract address (0x...) or a major token symbol such as USDC, USDT, DAI, WETH, LINK."
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain of the token: ethereum."
+
 input_schema:
   type: object
   properties:
@@ -146,6 +224,18 @@ input_schema:
     cve_id:
       type: string
       pattern: "^CVE-[0-9]{4}-[0-9]{4,19}$"
+    currency:
+      type: string
+      description: Currency quoted against USD (SEK, USD/SEK).
+    protocol:
+      type: string
+      description: DeFi protocol, protocol version or chain name.
+    project:
+      type: string
+      description: DeFi project for a yield (aave-v3, Aave, compound-v3).
+    symbol:
+      type: string
+      description: Asset symbol for a yield (USDC).
 
 semantics:
   signal_mapping:
@@ -156,6 +246,10 @@ semantics:
     - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
     - ONCHAIN_TX_LOOKUP_GENERAL
     - CVE_LOOKUP_CVSS
+    - FX_NOW_SEK
+    - TVL_LOOKUP_GENERAL
+    - CRYPTO_YIELD_RATE_GENERAL
+    - TOKEN_HOLDER_COUNT_GENERAL
 
 intent_mapping:
   GAS_PRICE_GENERAL:
@@ -208,3 +302,36 @@ intent_mapping:
       description: { path: description }
       published: { path: published }
       references: { path: references }
+  FX_NOW_SEK:
+    endpoint: /fx
+    input:
+      currency: { from: currency }
+    output:
+      rate: { path: rate }
+  TVL_LOOKUP_GENERAL:
+    endpoint: /tvl
+    input:
+      protocol: { from: protocol }
+    output:
+      protocol_or_chain: { path: protocol_or_chain }
+      tvl_usd: { path: tvl_usd }
+      chain_tvl_usd: { path: chain_tvl_usd }
+      as_of: { path: as_of }
+  CRYPTO_YIELD_RATE_GENERAL:
+    endpoint: /yield
+    input:
+      project: { from: project }
+      symbol: { from: symbol }
+      chain: { from: chain }
+    output:
+      supply_apy: { path: supply_apy }
+  TOKEN_HOLDER_COUNT_GENERAL:
+    endpoint: /holders
+    input:
+      token: { from: token }
+      chain: { from: chain }
+    output:
+      token: { path: token }
+      chain: { path: chain }
+      holders_count: { path: holders_count }
+      token_symbol: { path: token_symbol }

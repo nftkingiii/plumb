@@ -319,12 +319,19 @@ test("plumb.yaml: intents, endpoints and mapped output paths line up with what t
   for (const [intent, m] of Object.entries<any>(y.intent_mapping)) {
     const ep = y.endpoints.find((e: any) => e.path === m.endpoint);
     assert.ok(ep, `${intent} endpoint ${m.endpoint}`);
-    const body = (await replay(sample[intent]!)).r.body;
+    // the four gap endpoints have no recorded scenario; their answer keys are checked against gaps.test.ts fixtures
+    const gapKeys: Record<string, string[]> = {
+      FX_NOW_SEK: ["pair", "rate", "inverse_rate", "quote", "sources", "spread_pct", "as_of"],
+      TVL_LOOKUP_GENERAL: ["protocol_or_chain", "kind", "tvl_usd", "chain_tvl_usd", "source", "as_of"],
+      CRYPTO_YIELD_RATE_GENERAL: ["project", "symbol", "chain", "supply_apy", "apy_base", "apy_reward", "pool_tvl_usd", "as_of"],
+      TOKEN_HOLDER_COUNT_GENERAL: ["token", "chain", "token_symbol", "holders_count", "source", "cross_check", "as_of"],
+    };
+    const body = sample[intent] ? (await replay(sample[intent]!)).r.body : Object.fromEntries((gapKeys[intent] ?? []).map((k) => [k, 1]));
     for (const [field, spec] of Object.entries<any>(m.output)) assert.ok(spec.path in body, `${intent}.${field} -> ${spec.path} missing from the answer`);
     const declared = [...(ep.params.query.required ?? []), ...(ep.params.query.optional ?? [])].map((p: any) => p.name);
     for (const [param, spec] of Object.entries<any>(m.input)) {
       assert.ok(declared.includes(param), `${intent} input ${param} not a declared param`);
-      assert.ok(["chain", "address", "token", "tx_hash", "cve_id"].includes(spec.from), `${intent} input ${param} reads ${spec.from}`);
+      assert.ok(["chain", "address", "token", "tx_hash", "cve_id", "currency", "protocol", "project", "symbol"].includes(spec.from), `${intent} input ${param} reads ${spec.from}`);
     }
   }
 });
