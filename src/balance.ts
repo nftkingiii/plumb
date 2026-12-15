@@ -2,7 +2,7 @@ import { findChain, type Chain } from "./chains.ts";
 import { fmtUnits, HttpError, isAddress, iso, keccakHex, normalizeAddress, TtlCache, type Ctx } from "./core.ts";
 import { ethCall, padAddr, readToken, SEL } from "./erc20.ts";
 import { hexToBig, pinnedRead, rpcCall } from "./rpc.ts";
-import { TOKENS } from "./tokens.ts";
+import { checkSymbol, createTokenList, type Resolved } from "./tokenlist.ts";
 
 const ENS_REGISTRY = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e";
 
@@ -20,6 +20,7 @@ const SUPPORTED = ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc",
 
 export function createBalance(ctx: Ctx) {
   const cache = new TtlCache<Record<string, unknown>>(4000, ctx.now);
+  const tokenList = createTokenList(ctx);
   const ethereum = findChain("ethereum")!;
 
   async function resolveEns(name: string): Promise<{ address: string; block: number }> {
@@ -60,12 +61,13 @@ export function createBalance(ctx: Ctx) {
     // token: empty or the chain's own coin means native
     const upper = tokenIn.toUpperCase();
     let contract: string | null = null;
+    let listed: Resolved | null = null;
     if (tokenIn && upper !== chain.native.toUpperCase() && upper !== "NATIVE") {
       if (isAddress(tokenIn)) contract = normalizeAddress(tokenIn);
       else {
-        const hitTok = TOKENS[chain.key]?.[upper];
-        if (!hitTok) throw new HttpError(400, "unknown_token", { token: tokenIn, chain: chain.key, detail: "give the contract address" });
-        contract = hitTok;
+        listed = await tokenList(chain.key, chain.id, tokenIn);
+        if (!listed) throw new HttpError(400, "unknown_token", { token: tokenIn, chain: chain.key, detail: "give the contract address" });
+        contract = listed.address;
       }
     }
 
@@ -85,6 +87,7 @@ export function createBalance(ctx: Ctx) {
       const r = await pinnedRead(ctx, chain, (u, blk) => readToken(ctx, u, contract!, blk, { sel: SEL.balanceOf, arg: padAddr(address) }));
       if (r.value === "NOT_A_TOKEN") throw new HttpError(404, "not_an_erc20_contract", { contract });
       const [raw, dec, sym] = r.value.split("|") as [string, string, string];
+      if (listed) checkSymbol(tokenIn, listed, sym);
       body = {
         address,
         chain: chain.key,

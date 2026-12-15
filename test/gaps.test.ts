@@ -95,17 +95,54 @@ const protocols = [
 const chains = [{ name: "Base", tvl: 3689869555, gecko_id: "base" }];
 
 test("tvl resolves a protocol, a parent protocol and a chain, without non-chain keys", async () => {
-  const app = createApp(ctxWith({ "https://api.llama.fi/protocols": protocols, "https://api.llama.fi/v2/chains": chains, "https://api.llama.fi/tvl/aave-v3": 12756156726, "https://api.llama.fi/tvl/aave": 13996847224 }));
+  const app = createApp(ctxWith({ "https://api.llama.fi/protocols": protocols, "https://api.llama.fi/v2/chains": chains, "https://api.llama.fi/tvl/aave-v3": 12756156726 }));
   const a = await app("/tvl", new URLSearchParams("protocol=aave-v3"));
   assert.equal(a.body.tvl_usd, 12756156726);
-  assert.deepEqual(a.body.chain_tvl_usd, { Ethereum: 1e10, Base: 3e8 });
+  // chain_tvl_usd is the intent's single number: null when no chain is named, never a per-chain map
+  assert.equal(a.body.chain_tvl_usd, null);
+  assert.deepEqual(a.body.tvl_by_chain, { Ethereum: 1e10, Base: 3e8 });
   const b = await app("/tvl", new URLSearchParams("protocol=Aave"));
   assert.equal(b.body.kind, "parent_protocol");
-  assert.equal(b.body.tvl_usd, 13996847224);
+  assert.equal(b.body.tvl_usd, 1e10 + 3e8 + 1e8); // sum of the family's members
+  assert.equal(b.body.chain_tvl_usd, null);
   const c = await app("/tvl", new URLSearchParams("protocol=Base"));
   assert.equal(c.body.kind, "chain");
   const d = await app("/tvl", new URLSearchParams("protocol=nonexistent"));
   assert.equal(d.status, 404);
+});
+
+test("tvl on a named chain answers that chain's value as a number", async () => {
+  const app = createApp(ctxWith({ "https://api.llama.fi/protocols": protocols, "https://api.llama.fi/v2/chains": chains, "https://api.llama.fi/tvl/aave-v3": 12756156726 }));
+  const r = await app("/tvl", new URLSearchParams("protocol=Aave V3 on Base"));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.tvl_usd, 3e8);
+  assert.equal(r.body.chain_tvl_usd, 3e8);
+  assert.equal(r.body.protocol_total_tvl_usd, 12756156726);
+});
+
+// Names the node actually sent on 14-15 Dec that were refused, against DefiLlama's real family layout.
+const families = [
+  { name: "Kamino Lend", slug: "kamino-lend", parentProtocol: "parent#kamino-finance", tvl: 869855430, chainTvls: { Solana: 869855430 } },
+  { name: "Kamino Liquidity", slug: "kamino-liquidity", parentProtocol: "parent#kamino-finance", tvl: 51426770, chainTvls: { Solana: 51426770 } },
+  { name: "Sky Lending", slug: "sky-lending", parentProtocol: "parent#maker", tvl: 4096928853, chainTvls: { Ethereum: 4096928853 } },
+  { name: "Sky RWA", slug: "sky-rwa", parentProtocol: "parent#maker", tvl: 76130765, chainTvls: { Ethereum: 76130765 } },
+  { name: "Skydrome", slug: "skydrome", tvl: 41276, chainTvls: { Scroll: 41276 } },
+  { name: "Vertex Perps", slug: "vertex-perps", parentProtocol: "parent#Edge", tvl: 50, chainTvls: { Arbitrum: 50 } },
+  { name: "Vertex AMM", slug: "vertex-amm", parentProtocol: "parent#Edge", tvl: 0, chainTvls: {} },
+  { name: "Blitz Perps", slug: "blitz-perps", parentProtocol: "parent#Edge", tvl: 7, chainTvls: {} },
+];
+
+test("tvl answers family names the node asked for and we used to refuse", async () => {
+  const app = createApp(ctxWith({ "https://api.llama.fi/protocols": families, "https://api.llama.fi/v2/chains": chains }));
+  const k = await app("/tvl", new URLSearchParams("protocol=Kamino Finance"));
+  assert.equal(k.status, 200);
+  assert.equal(k.body.tvl_usd, 869855430 + 51426770);
+  const s = await app("/tvl", new URLSearchParams("protocol=Sky"));
+  assert.equal(s.status, 200);
+  assert.equal(s.body.tvl_usd, 4096928853 + 76130765); // Skydrome is a different protocol, not a "Sky" product
+  const v = await app("/tvl", new URLSearchParams("protocol=Vertex Protocol"));
+  assert.equal(v.status, 200);
+  assert.equal(v.body.tvl_usd, 50); // only the Vertex products, not Blitz in the same family
 });
 
 test("holders reads Blockscout with Ethplorer beside it, and refuses other chains", async () => {
@@ -121,4 +158,39 @@ test("holders reads Blockscout with Ethplorer beside it, and refuses other chain
   assert.equal((r.body.cross_check as any).holders_count, 9240359);
   const b = await app("/holders", new URLSearchParams("token=USDC&chain=base"));
   assert.equal(b.status, 400);
+});
+
+// Token symbols the node asked for on 14-15 Dec that our own table did not know.
+import { checkSymbol, createTokenList } from "../src/tokenlist.ts";
+
+const lists = {
+  "https://tokens.uniswap.org": {
+    tokens: [
+      { chainId: 10, symbol: "WBTC", address: "0x68f180fcCe6836688e9084f035309E29Bf0A2095" },
+      { chainId: 10, symbol: "WLD", address: "0xdC6fF44d5d932Cbd77B52E5612Ba0529DC6226F1" },
+      { chainId: 10, symbol: "DUP", address: "0x1111111111111111111111111111111111111111" },
+      { chainId: 10, symbol: "DUP", address: "0x2222222222222222222222222222222222222222" },
+    ],
+  },
+  "https://api.coingecko.com": [
+    { id: "gatechain-token", symbol: "gt", name: "Gate", platforms: { ethereum: "0xe66747a101bff2dba3697199dcce5b743b454759" } },
+  ],
+};
+
+test("token symbols outside our table resolve from public lists, by symbol or exact name", async () => {
+  const resolve = createTokenList(ctxWith(lists));
+  assert.equal((await resolve("optimism", 10, "WBTC"))?.address, "0x68f180fcCe6836688e9084f035309E29Bf0A2095");
+  assert.equal((await resolve("optimism", 10, "wld"))?.via, "uniswap");
+  const gate = await resolve("ethereum", 1, "Gate");
+  assert.equal(gate?.address.toLowerCase(), "0xe66747a101bff2dba3697199dcce5b743b454759");
+  assert.equal(gate?.byName, true);
+  assert.equal(await resolve("optimism", 10, "NOTATOKEN"), null);
+});
+
+test("a symbol listed at two contracts is refused, and a list match must agree with the contract's own symbol", async () => {
+  const resolve = createTokenList(ctxWith(lists));
+  await assert.rejects(resolve("optimism", 10, "DUP"), (e: any) => e.status === 409);
+  const r = (await resolve("optimism", 10, "WBTC"))!;
+  assert.doesNotThrow(() => checkSymbol("WBTC", r, "WBTC"));
+  assert.throws(() => checkSymbol("WBTC", r, "FAKE"), (e: any) => e.status === 409);
 });

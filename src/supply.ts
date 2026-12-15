@@ -2,7 +2,8 @@ import { extractChain, type Chain } from "./chains.ts";
 import { fmtUnits, HttpError, isAddress, iso, normalizeAddress, TtlCache, type Ctx } from "./core.ts";
 import { readToken, SEL } from "./erc20.ts";
 import { pinnedRead, rpcCall } from "./rpc.ts";
-import { SOLANA_MINTS, SOLANA_RPCS, TOKENS } from "./tokens.ts";
+import { SOLANA_MINTS, SOLANA_RPCS } from "./tokens.ts";
+import { checkSymbol, createTokenList, type Resolved } from "./tokenlist.ts";
 
 const FILLER = new Set(["on", "the", "of", "token", "total", "supply", "for", "in", "network", "mainnet", "chain", "what", "is", "tokens", "circulating", "a", "an", "verify", "check"]);
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -42,6 +43,7 @@ export function parseToken(raw: string, ethereum: Chain): Parsed {
 export function createSupply(ctx: Ctx) {
   const cache = new TtlCache<Record<string, unknown>>(5000, ctx.now);
   const ethereum = extractChain("ethereum").chain!;
+  const tokenList = createTokenList(ctx);
 
   async function solana(mintIn: string): Promise<Record<string, unknown>> {
     const mint = SOLANA_MINTS[mintIn.toUpperCase()] ?? mintIn;
@@ -86,15 +88,17 @@ export function createSupply(ctx: Ctx) {
     } else {
       const chain = p.chain;
       let contract: string;
+      let listed: Resolved | null = null;
       if (isAddress(p.token)) contract = normalizeAddress(p.token);
       else {
-        const t = TOKENS[chain.key]?.[p.token];
-        if (!t) throw new HttpError(400, "unknown_token", { token: p.token, chain: chain.key, detail: "give the contract address" });
-        contract = t;
+        listed = await tokenList(chain.key, chain.id, p.token);
+        if (!listed) throw new HttpError(400, "unknown_token", { token: p.token, chain: chain.key, detail: "give the contract address" });
+        contract = listed.address;
       }
       const r = await pinnedRead(ctx, chain, (u, blk) => readToken(ctx, u, contract, blk, { sel: SEL.totalSupply }));
       if (r.value === "NOT_A_TOKEN") throw new HttpError(404, "not_an_erc20_contract", { contract, chain: chain.key });
       const [raw, dec, sym] = r.value.split("|") as [string, string, string];
+      if (listed) checkSymbol(p.token, listed, sym);
       body = {
         token: sym || p.token,
         chain: chain.key,

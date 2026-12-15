@@ -39,7 +39,9 @@ test("every recorded live scenario replays to the same answer", async () => {
     const r = await createApp(ctxFor(fetch, s.now))(s.path, new URLSearchParams(s.query));
     assert.equal(r.status, s.status, s.name);
     assert.deepEqual(strip(r.body), strip(s.body), s.name);
-    assert.deepEqual(misses, [], `${s.name} asked for something that was not recorded`);
+    // unknown symbols now consult the public token lists; with none recorded they miss and the symbol is refused
+    const LISTS = /^GET https:\/\/(tokens\.uniswap\.org|api\.coingecko\.com\/api\/v3\/coins\/list)/;
+    assert.deepEqual(misses.filter((m: string) => !LISTS.test(m)), [], `${s.name} asked for something that was not recorded`);
   }
 });
 
