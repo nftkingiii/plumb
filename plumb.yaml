@@ -11,7 +11,7 @@ description: >
   fewer than two answer, or if the chain data is older than three minutes. CVE scores are the NVD primary CVSS
   base score cross-checked against the CVE.org record. Covers Ethereum, Base, Arbitrum, Optimism, Polygon, BNB
   Chain, Avalanche, Gnosis, Linea, Scroll, zkSync Era, Celo, Mantle, Sepolia and Base Sepolia, plus Solana token
-  supply. USD/SEK is the median of three live FX feeds that must agree within 0.5%. Protocol and chain TVL and
+  supply and SOL and SPL balances. USD/SEK is the median of three live FX feeds that must agree within 0.5%. Protocol and chain TVL and
   lending or staking yields come from DefiLlama. ERC-20 holder counts on Ethereum come from Blockscout, with
   Ethplorer's count beside them. Unknown chains, tokens and protocols return an error, never a guess. No API keys.
 base_url: https://plumb.up.railway.app
@@ -32,9 +32,9 @@ limitations:
     value_num: 256
     operator: lte
   - code: CHAINS_SUPPORTED
-    message: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, gnosis, linea, scroll, zksync, celo, mantle, sepolia, base-sepolia. Other chains return 400 unknown_chain.
+    message: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, gnosis, linea, scroll, zksync, celo, mantle, sepolia, base-sepolia, and solana for balances and token supply. Other chains return 400 unknown_chain.
   - code: TOKEN_SYMBOLS
-    message: Token symbols resolve only for a checked list of major tokens per chain; any other token must be given as a contract address.
+    message: Token symbols resolve from a checked table of major tokens, then the Uniswap and CoinGecko token lists; a symbol listed at two contracts is refused and a list match must equal the contract's own on-chain symbol. Otherwise give the contract address.
 
 endpoints:
   - path: /gas
@@ -59,7 +59,8 @@ endpoints:
     description: >
       WALLET_BALANCE_CHECK_GENERAL. Answers "how much ETH does vitalik.eth hold on Base" or "USDC balance of 0x... on
       Ethereum" in whole token units (not wei), read at one pinned block from at least two public RPC nodes. Native coin
-      when token is empty.
+      when token is empty. On Solana, SOL or one SPL mint summed over every token account the address holds, from two
+      Solana RPC nodes at finalized commitment.
     intents: [WALLET_BALANCE_CHECK_GENERAL]
     params:
       query:
@@ -239,7 +240,9 @@ input_schema:
 
 semantics:
   signal_mapping:
-    label_field: status
+    label_field: answer
+    confidence_field: confidence
+    reason_field: reason
   supported_intents:
     - GAS_PRICE_GENERAL
     - WALLET_BALANCE_CHECK_GENERAL
