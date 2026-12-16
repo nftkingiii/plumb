@@ -41,7 +41,10 @@ export function createHolders(ctx: Ctx) {
       token_symbol: b.json?.symbol ?? null,
       holders_count: count,
       source: "Blockscout",
-      cross_check: Number.isFinite(eth) && eth > 0 ? { source: "Ethplorer", holders_count: eth, difference_pct: Number((((eth - count) / count) * 100).toFixed(2)) } : null,
+      // flat fields, so the scored holders_count is the only field of that name anywhere in the reply
+      cross_check_source: Number.isFinite(eth) && eth > 0 ? "Ethplorer" : null,
+      cross_check_count: Number.isFinite(eth) && eth > 0 ? eth : null,
+      cross_check_difference_pct: Number.isFinite(eth) && eth > 0 ? Number((((eth - count) / count) * 100).toFixed(2)) : null,
       as_of: iso(ctx.now()),
     };
     cache.set(key, body);

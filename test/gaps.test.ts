@@ -155,7 +155,8 @@ test("holders reads Blockscout with Ethplorer beside it, and refuses other chain
   const r = await app("/holders", new URLSearchParams("token=USDC&chain=ethereum"));
   assert.equal(r.status, 200);
   assert.equal(r.body.holders_count, 9632552);
-  assert.equal((r.body.cross_check as any).holders_count, 9240359);
+  assert.equal(r.body.cross_check_count, 9240359);
+  assert.ok(!JSON.stringify(r.body).includes("{\"source"), "no nested object carries a second holders_count");
   const b = await app("/holders", new URLSearchParams("token=USDC&chain=base"));
   assert.equal(b.status, 400);
 });

@@ -77,6 +77,8 @@ export function createSupply(ctx: Ctx) {
     };
   }
 
+  // issued natively on each chain by the same issuer (or a per-chain wrapper), so the named chain's own figure stands
+  const NATIVE_ISSUANCE = new Set(["USDC", "USDT", "USDT0", "EURC", "PYUSD", "WETH", "ETH", "WBNB", "WMATIC", "WPOL", "WAVAX"]);
   return async function supply(tokenRaw: string): Promise<Record<string, unknown>> {
     const key = (tokenRaw ?? "").trim().toLowerCase();
     const hit = cache.get(key);
@@ -110,6 +112,34 @@ export function createSupply(ctx: Ctx) {
         sources: r.sources,
       };
       if (p.assumed) body.chain_assumed = true;
+      // A bridged copy (LINK on Polygon, DAI on Arbitrum) holds only what was bridged there, while a token's total
+      // supply is what its issuing contract reports. When the same symbol on Ethereum carries a larger supply, that
+      // Ethereum contract is the issuer: report its figure, read the same way, and keep the bridged amount beside it.
+      if (listed && chain.key !== "ethereum" && !NATIVE_ISSUANCE.has((sym || p.token).toUpperCase())) {
+        const home = await tokenList(ethereum.key, ethereum.id, p.token).catch(() => null);
+        if (home && home.address.toLowerCase() !== contract.toLowerCase()) {
+          const h = await pinnedRead(ctx, ethereum, (u, blk) => readToken(ctx, u, home.address, blk, { sel: SEL.totalSupply })).catch(() => null);
+          if (h && h.value !== "NOT_A_TOKEN") {
+            const [hraw, hdec, hsym] = h.value.split("|") as [string, string, string];
+            const homeSupply = Number(fmtUnits(BigInt(hraw), Number(hdec)));
+            if ((hsym || "").toUpperCase() === (sym || "").toUpperCase() && homeSupply > (body.total_supply as number)) {
+              body = {
+                token: sym || p.token,
+                chain: chain.key,
+                total_supply: homeSupply,
+                supply_scope: "issuer_contract_on_ethereum",
+                bridged_amount_on_chain: body.total_supply,
+                decimals: Number(hdec),
+                contract: home.address,
+                bridged_contract: contract,
+                as_of: iso(h.timestamp * 1000),
+                block_number: h.block,
+                sources: h.sources,
+              };
+            }
+          }
+        }
+      }
     }
     cache.set(key, body);
     return body;

@@ -42,9 +42,11 @@ export function explain(path: string, b: Body): { answer: string; confidence: nu
     case "/supply": {
       const assumed = b.chain_assumed ? " No chain was named, so Ethereum was used." : "";
       return {
-        answer: `The total supply of ${b.token} on ${b.chain} is ${num(b.total_supply, 8)}${at(b)}.${assumed}`,
+        answer: b.supply_scope
+          ? `The total supply of ${b.token} is ${num(b.total_supply, 8)}, as reported by its issuing contract on Ethereum${at(b)}; ${num(b.bridged_amount_on_chain, 8)} of it is bridged to ${b.chain}.`
+          : `The total supply of ${b.token} on ${b.chain} is ${num(b.total_supply, 8)}${at(b)}.${assumed}`,
         confidence: b.chain_assumed ? 0.9 : 0.99,
-        reason: `totalSupply() of ${b.contract ?? "the token"} read at one pinned block from ${nodes(b)} that returned the same value, divided by the token's own decimals${b.decimals != null ? ` (${b.decimals})` : ""}.`,
+        reason: `${b.supply_scope ? `${b.chain}'s copy (${b.bridged_contract}) is a bridged token, so the issuer's figure is reported. ` : ""}totalSupply() of ${b.contract ?? "the token"} read at one pinned block from ${nodes(b)} that returned the same value, divided by the token's own decimals${b.decimals != null ? ` (${b.decimals})` : ""}.`,
       };
     }
     case "/tx":
@@ -82,12 +84,12 @@ export function explain(path: string, b: Body): { answer: string; confidence: nu
         reason: `DefiLlama yields: the project's main, deepest ${b.symbol} pool on ${b.chain} (${usd(b.pool_tvl_usd)} deposited); base APY ${b.apy_base ?? "n/a"}%, reward APY ${b.apy_reward ?? "n/a"}%.`,
       };
     case "/holders": {
-      const cc = b.cross_check as { holders_count?: number; difference_pct?: number } | null;
-      const close = cc && Math.abs(Number(cc.difference_pct)) <= 2;
+      const cc = b.cross_check_count as number | null;
+      const close = cc != null && Math.abs(Number(b.cross_check_difference_pct)) <= 2;
       return {
         answer: `${b.token_symbol ?? b.token} has ${num(b.holders_count, 0)} holders on ${b.chain} (${b.as_of}).`,
-        confidence: !cc ? 0.9 : close ? 0.97 : 0.88,
-        reason: `Blockscout's holder count for contract ${b.token}${cc ? `; Ethplorer counts ${num(cc.holders_count, 0)} (${num(cc.difference_pct, 2)}% apart), since indexers differ on dust and update lag` : ""}.`,
+        confidence: cc == null ? 0.9 : close ? 0.97 : 0.9,
+        reason: `Blockscout's holder count for contract ${b.token}${cc != null ? `; Ethplorer counts ${num(cc, 0)} (${num(b.cross_check_difference_pct, 2)}% apart), since indexers differ on dust and update lag` : ""}.`,
       };
     }
     default:

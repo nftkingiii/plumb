@@ -343,7 +343,7 @@ test("plumb.yaml: intents, endpoints and mapped output paths line up with what t
       FX_NOW_SEK: ["pair", "rate", "inverse_rate", "quote", "sources", "spread_pct", "as_of"],
       TVL_LOOKUP_GENERAL: ["protocol_or_chain", "kind", "tvl_usd", "chain_tvl_usd", "source", "as_of"],
       CRYPTO_YIELD_RATE_GENERAL: ["project", "symbol", "chain", "supply_apy", "apy_base", "apy_reward", "pool_tvl_usd", "as_of"],
-      TOKEN_HOLDER_COUNT_GENERAL: ["token", "chain", "token_symbol", "holders_count", "source", "cross_check", "as_of"],
+      TOKEN_HOLDER_COUNT_GENERAL: ["token", "chain", "token_symbol", "holders_count", "source", "cross_check_count", "as_of"],
     };
     const body = sample[intent] ? (await replay(sample[intent]!)).r.body : Object.fromEntries((gapKeys[intent] ?? []).map((k) => [k, 1]));
     for (const [field, spec] of Object.entries<any>(m.output)) assert.ok(spec.path in body, `${intent}.${field} -> ${spec.path} missing from the answer`);
