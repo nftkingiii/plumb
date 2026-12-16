@@ -194,3 +194,54 @@ test("a symbol listed at two contracts is refused, and a list match must agree w
   assert.doesNotThrow(() => checkSymbol("WBTC", r, "WBTC"));
   assert.throws(() => checkSymbol("WBTC", r, "FAKE"), (e: any) => e.status === 409);
 });
+
+test("solana balance: SPL accounts listed once, each read raw from both nodes and checked against owner and mint", async () => {
+  const owner = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const acct = "2ocS3orPq3jyszjsJ4NozKWyhdotr3csDjAizmkj65aH";
+  const ALPHA = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const decode = (s: string) => {
+    let n = 0n;
+    for (const c of s) n = n * 58n + BigInt(ALPHA.indexOf(c));
+    const out = Buffer.alloc(32);
+    for (let i = 31; i >= 0; i--) { out[i] = Number(n & 255n); n >>= 8n; }
+    return out;
+  };
+  const tokenAcct = (who: string, amount: bigint) => {
+    const b = Buffer.alloc(165);
+    decode(mint).copy(b, 0);
+    decode(who).copy(b, 32);
+    b.writeBigUInt64LE(amount, 64);
+    return b.toString("base64");
+  };
+  const mintAcct = () => { const b = Buffer.alloc(82); b[44] = 6; b[45] = 1; return b.toString("base64"); };
+  const make = (accountOwner: string, list = true): Ctx => ({
+    fetch: async (_url: string, init?: RequestInit) => {
+      const { method, params } = JSON.parse(String(init?.body));
+      const ctx = { slot: 100 };
+      if (method === "getTokenAccountsByOwner") return Response.json({ result: list ? { context: ctx, value: [{ pubkey: acct }] } : null });
+      if (method === "getAccountInfo" && params[0] === acct) return Response.json({ result: { context: ctx, value: { data: [tokenAcct(accountOwner, 1195500786n), "base64"] } } });
+      if (method === "getAccountInfo" && params[0] === mint) return Response.json({ result: { context: ctx, value: { data: [mintAcct(), "base64"] } } });
+      if (method === "getBalance") return Response.json({ result: { context: ctx, value: 67295815850 } });
+      return Response.json({ error: { code: -1, message: "unexpected" } });
+    },
+    now: () => Date.parse("2026-12-15T18:00:00Z"),
+    sleep: async () => {},
+    timeoutMs: 1000,
+  });
+  const q = (t: string) => new URLSearchParams({ address: owner, chain: "Solana", token: t });
+  const r = await createApp(make(owner))("/balance", q("USDC"));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.balance, 1195.500786);
+  assert.equal(r.body.token_symbol, "USDC");
+  assert.equal(r.body.sources, 2);
+  assert.match(String(r.body.answer), /holds 1,195\.500786 USDC on solana at slot 100/);
+  const sol = await createApp(make(owner))("/balance", q(""));
+  assert.equal(sol.body.balance, 67.29581585);
+  assert.equal(sol.body.token_symbol, "SOL");
+  // a listed account that belongs to someone else is never counted
+  const wrong = await createApp(make("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg"))("/balance", q("USDC"));
+  assert.equal(wrong.status, 503);
+  const bad = await createApp(make(owner))("/balance", new URLSearchParams({ address: "0xabc", chain: "solana" }));
+  assert.equal(bad.status, 400);
+});

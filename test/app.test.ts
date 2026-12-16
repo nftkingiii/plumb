@@ -25,8 +25,9 @@ async function replay(name: string) {
   return { s, r, misses };
 }
 
+// answer / confidence / reason are derived from the other fields (src/explain.ts), checked in their own test
 const strip = (b: Record<string, unknown>) => {
-  const { as_of: _a, ...rest } = b;
+  const { as_of: _a, answer: _b, confidence: _c, reason: _d, ...rest } = b;
   return rest;
 };
 
@@ -43,6 +44,22 @@ test("every recorded live scenario replays to the same answer", async () => {
     const LISTS = /^GET https:\/\/(tokens\.uniswap\.org|api\.coingecko\.com\/api\/v3\/coins\/list)/;
     assert.deepEqual(misses.filter((m: string) => !LISTS.test(m)), [], `${s.name} asked for something that was not recorded`);
   }
+});
+
+test("every successful reply carries a readable answer, a confidence and a reason built from its own values", async () => {
+  let n = 0;
+  for (const s of recorded) {
+    if (s.status !== 200) continue;
+    const { fetch } = replayFetch(s.entries);
+    const r = await createApp(ctxFor(fetch, s.now))(s.path, new URLSearchParams(s.query));
+    assert.equal(typeof r.body.answer, "string", s.name);
+    assert.ok((r.body.answer as string).length > 10, s.name);
+    assert.ok(!/undefined|NaN/.test(r.body.answer as string), `${s.name}: ${r.body.answer}`);
+    assert.ok(!/undefined|NaN/.test(r.body.reason as string), `${s.name}: ${r.body.reason}`);
+    assert.ok(typeof r.body.confidence === "number" && r.body.confidence > 0 && r.body.confidence <= 1, s.name);
+    n++;
+  }
+  assert.ok(n >= 10);
 });
 
 test("gas: ethereum answer is in gwei with the intent fields and three agreeing sources", async () => {

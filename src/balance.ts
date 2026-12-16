@@ -3,6 +3,7 @@ import { fmtUnits, HttpError, isAddress, iso, keccakHex, normalizeAddress, TtlCa
 import { ethCall, padAddr, readToken, SEL } from "./erc20.ts";
 import { hexToBig, pinnedRead, rpcCall } from "./rpc.ts";
 import { checkSymbol, createTokenList, type Resolved } from "./tokenlist.ts";
+import { solanaBalance } from "./solbalance.ts";
 
 const ENS_REGISTRY = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e";
 
@@ -16,7 +17,7 @@ export function namehash(name: string): string {
   return node;
 }
 
-const SUPPORTED = ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "gnosis", "linea", "scroll", "zksync", "celo", "mantle", "sepolia", "base-sepolia"];
+const SUPPORTED = ["solana", "ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "gnosis", "linea", "scroll", "zksync", "celo", "mantle", "sepolia", "base-sepolia"];
 
 export function createBalance(ctx: Ctx) {
   const cache = new TtlCache<Record<string, unknown>>(4000, ctx.now);
@@ -40,6 +41,7 @@ export function createBalance(ctx: Ctx) {
   }
 
   return async function balance(addressRaw: string, chainRaw: string, tokenRaw: string): Promise<Record<string, unknown>> {
+    if (/^\s*(solana|sol|solana mainnet)\s*$/i.test(chainRaw ?? "")) return solanaBalance(ctx, (addressRaw ?? "").trim(), tokenRaw ?? "");
     const chain: Chain | undefined = findChain(chainRaw ?? "");
     if (!chain) throw new HttpError(400, "unknown_chain", { supported: SUPPORTED });
     const input = (addressRaw ?? "").trim();

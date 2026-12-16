@@ -7,6 +7,7 @@ import { HttpError, type Ctx, type Reply } from "./core.ts";
 import { createGas } from "./gas.ts";
 import { createSupply } from "./supply.ts";
 import { createTx } from "./tx.ts";
+import { explain } from "./explain.ts";
 
 export const defaultCtx = (): Ctx => ({
   fetch: (url, init) => fetch(url, init),
@@ -45,7 +46,13 @@ export function createApp(ctx: Ctx = defaultCtx()) {
       if (v.length > 256) return { status: 400, body: { error: "param_too_long", max: 256 } };
     }
     try {
-      return { status: 200, body: await route(query) };
+      // public RPC nodes drop out briefly; one retry before refusing for want of two agreeing sources
+      const body = await route(query).catch(async (e) => {
+        if (!(e instanceof HttpError) || e.code !== "sources_unavailable") throw e;
+        await ctx.sleep(800);
+        return route(query);
+      });
+      return { status: 200, body: { ...body, ...explain(path, body) } };
     } catch (e) {
       if (e instanceof HttpError) return { status: e.status, body: { error: e.code, ...e.extra } };
       return { status: 502, body: { error: "upstream_failure" } };
