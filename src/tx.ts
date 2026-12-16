@@ -55,10 +55,17 @@ export function createTx(ctx: Ctx) {
       await ctx.sleep(1500);
       views = await gather(chain, (u) => view(ctx, u, hash));
     }
-    const first = views[0]!.value;
-    if (views.some((v) => sig(v.value) !== sig(first))) throw new HttpError(502, "sources_disagree", { chain: chain.key, tx_hash: hash });
+    // Public nodes prune old receipts, so for an old transaction some answer not_found or pending while others hold
+    // the receipt. A receipt cannot be invented, so when at least two nodes return the same settled receipt and no
+    // node returns a different one, the receipt stands and the nodes without it are counted, not trusted.
+    const settled = views.filter((v) => v.value.state === "confirmed" || v.value.state === "reverted");
+    let agreeing = views;
+    if (settled.length >= 2 && settled.every((v) => sig(v.value) === sig(settled[0]!.value))) agreeing = settled;
+    const first = agreeing[0]!.value;
+    if (agreeing.some((v) => sig(v.value) !== sig(first))) throw new HttpError(502, "sources_disagree", { chain: chain.key, tx_hash: hash });
 
-    const body: Record<string, unknown> = { tx_hash: hash, chain: chain.key, status: first.state, sources: views.length };
+    const body: Record<string, unknown> = { tx_hash: hash, chain: chain.key, status: first.state, sources: agreeing.length };
+    if (agreeing.length < views.length) body.nodes_without_receipt = views.length - agreeing.length;
     if (first.state !== "not_found") {
       body.from = first.from;
       body.to = first.to ?? first.contractAddress ?? null;

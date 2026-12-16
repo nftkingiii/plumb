@@ -11,7 +11,7 @@ export interface Chain {
 
 export const CHAINS: Chain[] = [
   { key: "ethereum", id: 1, native: "ETH", priceSymbol: "ETH", krakenPair: "ETHUSD", aliases: ["eth", "ether", "mainnet", "ethereum mainnet", "eth mainnet"],
-    rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.mevblocker.io", "https://eth-mainnet.public.blastapi.io"] },
+    rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.mevblocker.io", "https://eth-mainnet.public.blastapi.io", "https://cloudflare-eth.com"] },
   { key: "base", id: 8453, native: "ETH", priceSymbol: "ETH", krakenPair: "ETHUSD", aliases: ["base mainnet"],
     rpcs: ["https://base-rpc.publicnode.com", "https://mainnet.base.org", "https://base.drpc.org", "https://1rpc.io/base"] },
   { key: "arbitrum", id: 42161, native: "ETH", priceSymbol: "ETH", krakenPair: "ETHUSD", aliases: ["arbitrum one", "arb", "arb1"],

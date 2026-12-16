@@ -20,10 +20,11 @@ function ctxWith(routes: Record<string, unknown>): Ctx {
   };
 }
 
-const fxFeeds = (cb: number, er: number, fz: number) => ({
+// ctxWith's clock is 2026-12-07T05:00Z; feeds with a date carry a fresh one unless a test says otherwise
+const fxFeeds = (cb: number, er: number, fz: number, fzDate = "2026-12-06") => ({
   "https://api.coinbase.com": { data: { rates: { SEK: String(cb) } } },
-  "https://open.er-api.com": { rates: { SEK: er } },
-  "https://cdn.jsdelivr.net": { usd: { sek: fz } },
+  "https://open.er-api.com": { rates: { SEK: er }, time_last_update_unix: Date.parse("2026-12-07T00:02:00Z") / 1000 },
+  "https://latest.currency-api.pages.dev": { date: fzDate, usd: { sek: fz } },
 });
 
 test("currency parsing accepts codes, pairs in either order and names, and refuses non-USD pairs", () => {
@@ -42,8 +43,23 @@ test("fx answers the median of agreeing feeds", async () => {
   assert.equal(r.body.pair, "USD/SEK");
 });
 
-test("fx refuses when feeds disagree by more than 0.5%", async () => {
+test("fx leaves out one feed that strays and answers from the agreeing ones", async () => {
   const r = await createApp(ctxWith(fxFeeds(10.9, 10.378, 10.3711)))("/fx", new URLSearchParams("currency=SEK"));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.rate, Number(((10.378 + 10.3711) / 2).toPrecision(8)));
+  assert.deepEqual(r.body.left_out, ["coinbase"]);
+});
+
+test("fx leaves out a feed whose own date is stale (the node saw this as unreachable on 2026-12-16)", async () => {
+  // the stale mirror alone was 0.8% off; without the date check every request was refused
+  const r = await createApp(ctxWith(fxFeeds(10.5837, 10.5409, 10.5021, "2026-12-04")))("/fx", new URLSearchParams("currency=SEK"));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.sources.length, 2);
+  assert.ok(!(r.body.sources as any[]).some((x) => x.source.startsWith("fawaz")));
+});
+
+test("fx refuses when no two feeds agree within 0.5%", async () => {
+  const r = await createApp(ctxWith(fxFeeds(10.9, 10.6, 10.3)))("/fx", new URLSearchParams("currency=SEK"));
   assert.equal(r.status, 502);
   assert.equal(r.body.error, "fx_sources_disagree");
 });
@@ -51,7 +67,7 @@ test("fx refuses when feeds disagree by more than 0.5%", async () => {
 test("fx refuses with fewer than two feeds", async () => {
   const feeds: Record<string, unknown> = fxFeeds(10.38, 10.378, 10.3711);
   delete feeds["https://open.er-api.com"];
-  delete feeds["https://cdn.jsdelivr.net"];
+  delete feeds["https://latest.currency-api.pages.dev"];
   const r = await createApp(ctxWith(feeds))("/fx", new URLSearchParams("currency=SEK"));
   assert.equal(r.status, 503);
 });
@@ -245,4 +261,34 @@ test("solana balance: SPL accounts listed once, each read raw from both nodes an
   assert.equal(wrong.status, 503);
   const bad = await createApp(make(owner))("/balance", new URLSearchParams({ address: "0xabc", chain: "solana" }));
   assert.equal(bad.status, 400);
+});
+
+test("tx: a node that pruned an old receipt does not outvote two nodes that return the same receipt", async () => {
+  const hash = "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060";
+  const tx = { hash, from: "0xa1e4380a3b1f749673e270229993ee55f35663b4", to: "0x5df9b87991262f6ba471f09758cde1c0fc1de734", value: "0x7a69" };
+  const rc = { transactionHash: hash, status: "0x1", blockNumber: "0xb443", blockHash: "0x4e3a3754410177e6937ef1f84bba68ea139e8d1a2258c5f85db9f1cd715a1bdd", contractAddress: null };
+  const make = (pruned: string[], other?: { url: string; status: string }): Ctx => ({
+    fetch: async (url: string, init?: RequestInit) => {
+      const { method } = JSON.parse(String(init?.body));
+      const has = !pruned.includes(url);
+      if (method === "eth_getTransactionByHash") return Response.json({ result: has ? tx : null });
+      const status = other && other.url === url ? other.status : "0x1";
+      return Response.json({ result: has ? { ...rc, status } : null });
+    },
+    now: () => Date.parse("2026-12-16T09:00:00Z"),
+    sleep: async () => {},
+    timeoutMs: 1000,
+  });
+  const q = new URLSearchParams({ tx_hash: hash, chain: "ethereum" });
+  const r = await createApp(make(["https://eth.drpc.org"]))("/tx", q);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, "confirmed");
+  assert.equal(r.body.sources, 2);
+  assert.equal(r.body.nodes_without_receipt, 1);
+  // two nodes with receipts that differ are still refused
+  const d = await createApp(make([], { url: "https://eth.drpc.org", status: "0x0" }))("/tx", q);
+  assert.equal(d.status, 502);
+  // only one node holding the receipt is not enough to overrule the others
+  const one = await createApp(make(["https://eth.drpc.org", "https://rpc.mevblocker.io"]))("/tx", q);
+  assert.equal(one.status, 502);
 });
