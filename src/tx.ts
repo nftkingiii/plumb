@@ -58,7 +58,19 @@ export function createTx(ctx: Ctx) {
     // Public nodes prune old receipts, so for an old transaction some answer not_found or pending while others hold
     // the receipt. A receipt cannot be invented, so when at least two nodes return the same settled receipt and no
     // node returns a different one, the receipt stands and the nodes without it are counted, not trusted.
-    const settled = views.filter((v) => v.value.state === "confirmed" || v.value.state === "reverted");
+    let settled = views.filter((v) => v.value.state === "confirmed" || v.value.state === "reverted");
+    // one node has the receipt and the others don't: ask the chain's remaining nodes for a second copy
+    if (settled.length === 1) {
+      for (const u of chain.rpcs.filter((u) => !views.some((v) => v.url === u))) {
+        const extra = await view(ctx, u, hash).catch(() => null);
+        if (!extra) continue;
+        views = [...views, { url: u, value: extra }];
+        if (extra.state === "confirmed" || extra.state === "reverted") {
+          settled = [...settled, { url: u, value: extra }];
+          break;
+        }
+      }
+    }
     let agreeing = views;
     if (settled.length >= 2 && settled.every((v) => sig(v.value) === sig(settled[0]!.value))) agreeing = settled;
     const first = agreeing[0]!.value;

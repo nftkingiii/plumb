@@ -54,7 +54,7 @@ test("fx leaves out a feed whose own date is stale (the node saw this as unreach
   // the stale mirror alone was 0.8% off; without the date check every request was refused
   const r = await createApp(ctxWith(fxFeeds(10.5837, 10.5409, 10.5021, "2026-12-04")))("/fx", new URLSearchParams("currency=SEK"));
   assert.equal(r.status, 200);
-  assert.equal(r.body.sources.length, 2);
+  assert.equal((r.body.sources as any[]).length, 2);
   assert.ok(!(r.body.sources as any[]).some((x) => x.source.startsWith("fawaz")));
 });
 
@@ -288,7 +288,13 @@ test("tx: a node that pruned an old receipt does not outvote two nodes that retu
   // two nodes with receipts that differ are still refused
   const d = await createApp(make([], { url: "https://eth.drpc.org", status: "0x0" }))("/tx", q);
   assert.equal(d.status, 502);
-  // only one node holding the receipt is not enough to overrule the others
+  // one of the first nodes holds the receipt: the remaining nodes are asked for a second copy
   const one = await createApp(make(["https://eth.drpc.org", "https://rpc.mevblocker.io"]))("/tx", q);
-  assert.equal(one.status, 502);
+  assert.equal(one.status, 200);
+  assert.equal(one.body.sources, 2);
+  // a lone receipt that no other node confirms is not enough to overrule the others
+  const alone = await createApp(
+    make(["https://eth.drpc.org", "https://rpc.mevblocker.io", "https://eth-mainnet.public.blastapi.io", "https://cloudflare-eth.com"]),
+  )("/tx", q);
+  assert.equal(alone.status, 502);
 });
